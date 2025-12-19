@@ -1,0 +1,168 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        Int       @id @default(autoincrement())
+  email     String    @unique
+  name      String
+  password  String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@map("users")
+}
+
+model Post {
+  id              Int               @id @default(autoincrement())
+  imagens         Json              // Array de URLs das imagens no S3
+  status          PostStatus        @default(RASCUNHO)
+  destaque        Boolean           @default(false)
+  dataPublicacao  DateTime?         // Data de publicação
+  idiomaDefault   String            @default("pt") // Idioma padrão do post
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  categorias      PostCategoria[]
+  tags            PostTag[]
+  translations    PostTranslation[]
+
+  @@map("posts")
+  @@index([status])
+  @@index([destaque])
+  @@index([dataPublicacao])
+}
+
+model PostTranslation {
+  id          Int      @id @default(autoincrement())
+  postId      Int
+  idioma      String   // "pt", "en", "es"
+  titulo      String
+  chamada     String   @db.Text
+  conteudo    String   @db.Text
+  urlAmigavel String   @unique // Slug com prefixo de idioma: /pt/slug, /en/slug, /es/slug
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  post        Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, idioma])
+  @@map("post_translations")
+  @@index([postId])
+  @@index([idioma])
+  @@index([urlAmigavel])
+}
+
+enum PostStatus {
+  RASCUNHO
+  PUBLICADO
+}
+
+model Categoria {
+  id           Int                      @id @default(autoincrement())
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+  posts        PostCategoria[]
+  translations CategoriaTranslation[]
+
+  @@map("categorias")
+}
+
+model CategoriaTranslation {
+  id          Int       @id @default(autoincrement())
+  categoriaId Int
+  idioma      String    // "pt", "en", "es"
+  nome        String
+  categoria   Categoria @relation(fields: [categoriaId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([categoriaId, idioma])
+  @@map("categoria_translations")
+  @@index([categoriaId])
+  @@index([idioma])
+}
+
+model PostCategoria {
+  id          Int       @id @default(autoincrement())
+  postId      Int
+  categoriaId Int
+  post        Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  categoria   Categoria @relation(fields: [categoriaId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, categoriaId])
+  @@map("post_categorias")
+}
+
+model Tag {
+  id        Int       @id @default(autoincrement())
+  nome      String    @unique
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  posts     PostTag[]
+
+  @@map("tags")
+}
+
+model PostTag {
+  id     Int  @id @default(autoincrement())
+  postId Int
+  tagId  Int
+  post   Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+  tag    Tag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, tagId])
+  @@map("post_tags")
+}
+
+model Pauta {
+  id        Int      @id @default(autoincrement())
+  assunto   String
+  resumo    String   @db.Text
+  fontes    Json     // Array de {nome: string, url: string}
+  lida      Boolean  @default(false) // Indica se a pauta foi visualizada
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("pautas")
+  @@index([createdAt])
+  @@index([lida])
+}
+
+model Fonte {
+  id        Int        @id @default(autoincrement())
+  titulo    String
+  url       String
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  feedItems FeedItem[]
+
+  @@map("fontes")
+  @@index([url])
+}
+
+model FeedItem {
+  id             Int       @id @default(autoincrement())
+  fonteId        Int
+  titulo         String
+  url            String    @unique // URL única para evitar duplicatas
+  chamada        String?   @db.Text // Resumo/chamada (opcional)
+  imagemUrl      String?   // URL da imagem de capa (opcional)
+  dataPublicacao DateTime? // Data de publicação da notícia (se disponível)
+  lida           Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  fonte          Fonte     @relation(fields: [fonteId], references: [id], onDelete: Cascade)
+
+  @@map("feed_items")
+  @@index([fonteId])
+  @@index([createdAt])
+  @@index([lida])
+  @@index([dataPublicacao])
+}
