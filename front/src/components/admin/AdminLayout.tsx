@@ -14,7 +14,7 @@ import {
   SidebarTrigger,
 } from '@/components/ui/sidebar';
 
-import { FileText, Users, LogOut, LayoutDashboard, User, Tags, FolderOpen, Lightbulb, Rss, Newspaper } from 'lucide-react';
+import { FileText, Users, LogOut, LayoutDashboard, User, Tags, FolderOpen, Lightbulb, Rss, Newspaper, Calendar, MapPin } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
 
@@ -25,6 +25,8 @@ import { ThemeToggle } from '@/components/ui/theme-toggle';
     { title: 'Leitor de Feed', url: '/admin/feed', icon: Newspaper },
     { title: 'Sugestões de Pauta', url: '/admin/pautas', icon: Lightbulb },
     { title: 'Fontes', url: '/admin/fontes', icon: Rss },
+    { title: 'Events', url: '/admin/events', icon: Calendar },
+    { title: 'Event Sources', url: '/admin/event-sources', icon: MapPin },
     { title: 'Categorias', url: '/admin/categorias', icon: FolderOpen },
     { title: 'Tags', url: '/admin/tags', icon: Tags },
     { title: 'Usuários', url: '/admin/usuarios', icon: Users },

@@ -23,6 +23,9 @@ import Pautas from "./pages/admin/Pautas";
 import Feed from "./pages/admin/Feed";
 import Fontes from "./pages/admin/Fontes";
 import FonteForm from "./pages/admin/FonteForm";
+import Events from "./pages/admin/Events";
+import EventForm from "./pages/admin/EventForm";
+import EventSources from "./pages/admin/EventSources";
 import Users from "./pages/admin/Users";
 import UserForm from "./pages/admin/UserForm";
 import Profile from "./pages/admin/Profile";
@@ -58,6 +61,10 @@ const App = () => (
                   <Route path="fontes" element={<Fontes />} />
                   <Route path="fontes/novo" element={<FonteForm />} />
                   <Route path="fontes/:id/editar" element={<FonteForm />} />
+                  <Route path="events" element={<Events />} />
+                  <Route path="events/novo" element={<EventForm />} />
+                  <Route path="events/:id/editar" element={<EventForm />} />
+                  <Route path="event-sources" element={<EventSources />} />
                   <Route path="categorias" element={<Categorias />} />
                   <Route path="categorias/novo" element={<CategoriaForm />} />
                   <Route path="categorias/:id/editar" element={<CategoriaForm />} />

@@ -166,3 +166,68 @@ model FeedItem {
   @@index([lida])
   @@index([dataPublicacao])
 }
+
+// ==================== EVENTS MODULE ====================
+
+// Event sources (sites to scrape events from)
+model EventSource {
+  id        Int      @id @default(autoincrement())
+  name      String
+  url       String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  events    Event[]
+
+  @@map("event_sources")
+  @@index([url])
+}
+
+// Main event model
+model Event {
+  id            Int                @id @default(autoincrement())
+  eventSourceId Int?               // Source where it was extracted from
+  originalName  String             // Original extracted name
+  eventDate     DateTime           // Event date
+  address       String?            // Full address
+  city          String
+  state         String?
+  country       String             @default("Brasil")
+  originalUrl   String             @unique // URL of event on original site
+  coverImage    String?            // Image URL on S3
+  status        EventStatus        @default(DRAFT)
+  featured      Boolean            @default(false)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  eventSource   EventSource?       @relation(fields: [eventSourceId], references: [id])
+  translations  EventTranslation[]
+
+  @@map("events")
+  @@index([eventDate])
+  @@index([status])
+  @@index([city])
+  @@index([country])
+}
+
+// Event translations (multilingual)
+model EventTranslation {
+  id          Int      @id @default(autoincrement())
+  eventId     Int
+  language    String   // "pt", "en", "es"
+  name        String   // Translated name
+  description String   @db.Text // Description extracted from page (translated)
+  slug        String   @unique // SEO slug: /pt/event-slug, /en/event-slug
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, language])
+  @@map("event_translations")
+  @@index([eventId])
+  @@index([language])
+}
+
+enum EventStatus {
+  DRAFT
+  PUBLISHED
+}

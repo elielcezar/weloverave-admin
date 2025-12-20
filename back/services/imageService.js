@@ -5,6 +5,7 @@ import { s3Client } from '../config/s3.js';
 import { getPlaceholderImageUrl } from '../utils/imagePlaceholder.js';
 
 const AWS_S3_BUCKET = process.env.AWS_S3_BUCKET;
+const JINA_API_KEY = process.env.JINA_API_KEY; // Opcional, mas recomendado para melhor performance
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024; // 5MB
 const ALLOWED_MIME_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif'];
 
@@ -71,6 +72,12 @@ function isLikelyLogo(imageUrl) {
  */
 export function extractOgImage(html, baseUrl) {
   try {
+    console.log(`   🔍 [extractOgImage] Buscando og:image no HTML (${html.length} chars)...`);
+    
+    // Debug: mostrar primeiros 500 chars do HTML para verificar estrutura
+    const htmlPreview = html.substring(0, 500).replace(/\n/g, ' ').trim();
+    console.log(`   🔍 [extractOgImage] Preview HTML: ${htmlPreview}...`);
+    
     // Buscar todas as ocorrências de og:image
     const patterns = [
       /<meta\s+property=["']og:image["']\s+content=["']([^"']+)["']/gi,
@@ -82,8 +89,10 @@ export function extractOgImage(html, baseUrl) {
 
     for (const pattern of patterns) {
       const matches = [...html.matchAll(pattern)];
+      console.log(`   🔍 [extractOgImage] Padrão encontrou ${matches.length} match(es)`);
       for (const match of matches) {
         const imageUrl = match[1]?.trim();
+        console.log(`   🔍 [extractOgImage] Match encontrado: ${imageUrl}`);
         if (imageUrl) {
           const resolvedUrl = resolveUrl(imageUrl, baseUrl);
           if (resolvedUrl) {
@@ -93,7 +102,16 @@ export function extractOgImage(html, baseUrl) {
       }
     }
 
+    console.log(`   🔍 [extractOgImage] Total de imagens encontradas: ${foundImages.length}`);
+
     if (foundImages.length === 0) {
+      // Tentar busca alternativa por qualquer meta tag og:image
+      const simpleMatch = html.match(/og:image.*?content=["']([^"']+)["']/i);
+      if (simpleMatch) {
+        console.log(`   🔍 [extractOgImage] Busca alternativa encontrou: ${simpleMatch[1]}`);
+        return resolveUrl(simpleMatch[1], baseUrl);
+      }
+      console.log(`   ⚠️ [extractOgImage] Nenhuma og:image encontrada`);
       return null;
     }
 
@@ -341,15 +359,50 @@ function getExtensionFromContentType(contentType) {
 }
 
 /**
- * Busca HTML de uma URL
+ * Busca HTML de uma URL (com limite de redirects para evitar loops)
  * @param {string} url - URL para buscar
+ * @param {number} maxRedirects - Número máximo de redirects (padrão: 3)
+ * @param {number} redirectCount - Contador interno de redirects
  * @returns {Promise<string>} - HTML da página
  */
-async function fetchHtml(url) {
+async function fetchHtml(url, maxRedirects = 3, redirectCount = 0) {
+  // Detectar URLs de proteção anti-bot e parar imediatamente
+  if (url.includes('queue-it.net') || url.includes('queueit')) {
+    throw new Error('Bloqueado por proteção anti-bot (queue-it)');
+  }
+
+  // Limitar número de redirects
+  if (redirectCount >= maxRedirects) {
+    throw new Error(`Muitos redirects (máximo: ${maxRedirects})`);
+  }
+
+  console.log(`   🌐 [fetchHtml] Buscando HTML de: ${url} (redirect ${redirectCount}/${maxRedirects})`);
+  
   return new Promise((resolve, reject) => {
     const protocol = url.startsWith('https') ? https : http;
 
-    const request = protocol.get(url, (res) => {
+    const request = protocol.get(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+        'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+      }
+    }, (res) => {
+      console.log(`   🌐 [fetchHtml] Status: ${res.statusCode}`);
+      
+      // Seguir redirects (301, 302, 307, 308) com limite
+      if ([301, 302, 307, 308].includes(res.statusCode) && res.headers.location) {
+        const redirectUrl = res.headers.location;
+        console.log(`   🔄 [fetchHtml] Redirect para: ${redirectUrl}`);
+        
+        // Detectar queue-it no redirect e parar
+        if (redirectUrl.includes('queue-it.net') || redirectUrl.includes('queueit')) {
+          return reject(new Error('Bloqueado por proteção anti-bot (queue-it) no redirect'));
+        }
+        
+        return fetchHtml(redirectUrl, maxRedirects, redirectCount + 1).then(resolve).catch(reject);
+      }
+      
       if (res.statusCode !== 200) {
         return reject(new Error(`HTTP ${res.statusCode}`));
       }
@@ -365,16 +418,97 @@ async function fetchHtml(url) {
       });
 
       res.on('end', () => {
+        console.log(`   🌐 [fetchHtml] HTML recebido (${html.length} chars)`);
         resolve(html);
       });
     });
 
-    request.on('error', reject);
-    request.setTimeout(15000, () => {
+    request.on('error', (err) => {
+      console.error(`   ❌ [fetchHtml] Erro: ${err.message}`);
+      reject(err);
+    });
+    
+    // Timeout reduzido para 5 segundos (era 15s)
+    request.setTimeout(5000, () => {
       request.destroy();
-      reject(new Error('Timeout ao buscar HTML (15s)'));
+      console.error(`   ❌ [fetchHtml] Timeout após 5s`);
+      reject(new Error('Timeout ao buscar HTML (5s)'));
     });
   });
+}
+
+/**
+ * Busca conteúdo via Jina AI Reader (bypassa proteções anti-bot)
+ * @param {string} url - URL para buscar
+ * @returns {Promise<string>} - Conteúdo retornado pelo Jina
+ */
+async function fetchWithJina(url) {
+  return new Promise((resolve, reject) => {
+    const jinaUrl = `https://r.jina.ai/${url}`;
+    console.log(`   🤖 [Jina] Buscando: ${url}`);
+
+    const options = {
+      headers: {
+        'Accept': 'text/html',
+        'X-Return-Format': 'html', // Pedir HTML para ter acesso às meta tags
+      }
+    };
+
+    // Adicionar API key se disponível
+    if (JINA_API_KEY) {
+      options.headers['Authorization'] = `Bearer ${JINA_API_KEY}`;
+    }
+
+    const req = https.get(jinaUrl, options, (res) => {
+      let data = '';
+
+      res.on('data', (chunk) => {
+        data += chunk;
+      });
+
+      res.on('end', () => {
+        if (res.statusCode === 200) {
+          console.log(`   ✅ [Jina] Conteúdo obtido (${data.length} chars)`);
+          resolve(data);
+        } else {
+          reject(new Error(`Jina retornou status ${res.statusCode}`));
+        }
+      });
+    });
+
+    req.on('error', (err) => {
+      reject(err);
+    });
+
+    // Timeout de 30 segundos
+    req.setTimeout(30000, () => {
+      req.destroy();
+      reject(new Error('Jina timeout após 30s'));
+    });
+  });
+}
+
+/**
+ * Lista de domínios conhecidos por terem proteção anti-bot (pular estratégia 1)
+ */
+const ANTI_BOT_DOMAINS = [
+  'sympla.com.br',
+  'sympla.com',
+  'queue-it.net',
+  'queueit.net'
+];
+
+/**
+ * Verifica se uma URL tem proteção anti-bot conhecida
+ */
+function hasKnownAntiBot(url) {
+  try {
+    const urlObj = new URL(url);
+    const hostname = urlObj.hostname.toLowerCase();
+    return ANTI_BOT_DOMAINS.some(domain => hostname.includes(domain));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -387,25 +521,56 @@ export async function extractImageFromSource(url, markdown = null) {
   try {
     console.log(`🖼️  Tentando extrair imagem de: ${url}`);
 
-    // Estratégia 1: Tentar og:image
-    try {
-      console.log('   📋 Tentando extrair og:image...');
-      const html = await fetchHtml(url);
-      const ogImage = extractOgImage(html, url);
-      
-      if (ogImage) {
-        console.log(`   ✅ og:image encontrado: ${ogImage}`);
-        return ogImage;
+    // Verificar se é um domínio com proteção anti-bot conhecida
+    const skipHttpDirect = hasKnownAntiBot(url);
+    
+    if (skipHttpDirect) {
+      console.log('   ⚠️  Domínio com proteção anti-bot detectado - pulando HTTP direto');
+    } else {
+      // Estratégia 1: Tentar og:image via HTTP direto (apenas se não tiver anti-bot conhecido)
+      try {
+        console.log('   📋 [Estratégia 1] Tentando extrair og:image via HTTP direto...');
+        const html = await fetchHtml(url);
+        const ogImage = extractOgImage(html, url);
+        
+        if (ogImage) {
+          console.log(`   ✅ og:image encontrado via HTTP: ${ogImage}`);
+          return ogImage;
+        }
+        console.log('   ⚠️  og:image não encontrado via HTTP direto');
+      } catch (error) {
+        console.warn(`   ⚠️  HTTP direto falhou: ${error.message}`);
       }
-      console.log('   ⚠️  og:image não encontrado');
-    } catch (error) {
-      console.warn(`   ⚠️  Erro ao buscar og:image: ${error.message}`);
     }
 
-    // Estratégia 2: Tentar markdown (se fornecido)
+    // Estratégia 2: Usar Jina AI Reader para bypassar proteções anti-bot
+    try {
+      console.log('   📋 [Estratégia 2] Tentando via Jina AI Reader (bypassa anti-bot)...');
+      const jinaContent = await fetchWithJina(url);
+      
+      // Tentar extrair og:image do conteúdo HTML retornado pelo Jina
+      const ogImageFromJina = extractOgImage(jinaContent, url);
+      if (ogImageFromJina) {
+        console.log(`   ✅ og:image encontrado via Jina: ${ogImageFromJina}`);
+        return ogImageFromJina;
+      }
+      
+      // Tentar extrair imagem do markdown do Jina
+      const markdownImageFromJina = extractImageFromMarkdown(jinaContent, url);
+      if (markdownImageFromJina) {
+        console.log(`   ✅ Imagem encontrada no markdown do Jina: ${markdownImageFromJina}`);
+        return markdownImageFromJina;
+      }
+      
+      console.log('   ⚠️  Nenhuma imagem encontrada via Jina');
+    } catch (error) {
+      console.warn(`   ⚠️  Jina AI Reader falhou: ${error.message}`);
+    }
+
+    // Estratégia 3: Tentar markdown fornecido (se existir)
     if (markdown) {
       try {
-        console.log('   📋 Tentando extrair imagem do markdown...');
+        console.log('   📋 [Estratégia 3] Tentando extrair imagem do markdown fornecido...');
         const markdownImage = extractImageFromMarkdown(markdown, url);
         
         if (markdownImage) {
@@ -418,7 +583,7 @@ export async function extractImageFromSource(url, markdown = null) {
       }
     }
 
-    console.log('   ❌ Nenhuma imagem encontrada');
+    console.log('   ❌ Nenhuma imagem encontrada em nenhuma estratégia');
     return null;
   } catch (error) {
     console.error(`❌ Erro ao extrair imagem de ${url}:`, error.message);
