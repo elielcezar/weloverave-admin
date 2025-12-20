@@ -7,7 +7,7 @@ import { NotFoundError } from '../utils/errors.js';
 
 const router = express.Router();
 
-const baseUrl = 'https://cms.ecwd.cloud';
+const baseUrl = 'https://admin.weloverave.club';
 
 // Middleware para tratamento de erros do multer
 const handleMulterError = (upload) => {
